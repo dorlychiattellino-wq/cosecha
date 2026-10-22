@@ -670,6 +670,19 @@
   </div>
 </div>
 
+<!-- ===== MODAL EDITAR LABOR ===== -->
+<div class="modal-bg" id="modal-labor">
+  <div class="modal">
+    <div class="modal-head"><h3>✏️ Editar labor</h3><button class="modal-cerrar" onclick="cerrar('modal-labor')">×</button></div>
+    <input type="hidden" id="ml-fid"><input type="hidden" id="ml-lid">
+    <div class="campo-form"><label>Fecha</label><input type="date" id="ml-fecha"></div>
+    <div class="campo-form"><label>Labor</label><input id="ml-labor" list="dl-labor" placeholder="Ej: Fumigación" autocomplete="off"></div>
+    <div class="campo-form"><label>Observación (opcional)</label><input id="ml-obs" placeholder="Ej: 2 lts glifosato + coadyuvante" autocomplete="off"></div>
+    <button class="btn" onclick="guardarLaborEditada()">Guardar cambios</button>
+    <button class="btn-cancelar" onclick="cerrar('modal-labor')">Cancelar</button>
+  </div>
+</div>
+
 <!-- ===== MODAL FICHA HISTORIAL ===== -->
 <div class="modal-bg" id="modal-ficha">
   <div class="modal">
@@ -782,7 +795,7 @@
 <script>
 /* =================== ESTADO =================== */
 let db=null, auth=null, firebaseOK=false;
-const VERSION_APP=22; // se incrementa en cada versión nueva
+const VERSION_APP=23; // se incrementa en cada versión nueva
 let usuarios={}, registros={}, abiertos={}, comunes={}, hectareas={}, historial={}, cultivosClase={};
 let anioRinde=String(new Date().getFullYear());
 let sesion=null;          // {nombre, rol:'admin'|'invitado'}
@@ -2359,6 +2372,22 @@ function agregarLabor(id){
   guardar('historial/'+id+'/labores/'+uid(),{fecha,labor,obs},'Labor agregada');
   setTimeout(renderHistorial,300);
 }
+function editarLabor(id,lid){
+  const f=historial[id]; const l=f&&f.labores&&f.labores[lid]; if(!l)return;
+  llenarDatalists();
+  $('ml-fid').value=id; $('ml-lid').value=lid;
+  $('ml-fecha').value=l.fecha||''; $('ml-labor').value=l.labor||''; $('ml-obs').value=l.obs||'';
+  abrir('modal-labor');
+}
+function guardarLaborEditada(){
+  const id=$('ml-fid').value, lid=$('ml-lid').value;
+  const fecha=$('ml-fecha').value, labor=$('ml-labor').value.trim(), obs=$('ml-obs').value.trim();
+  if(!fecha)return toast('Poné la fecha de la labor');
+  if(!labor)return toast('Poné la labor');
+  guardar('historial/'+id+'/labores/'+lid,{fecha,labor,obs},'Labor actualizada');
+  cerrar('modal-labor');
+  setTimeout(renderHistorial,300);
+}
 function borrarLabor(id,lid){
   pedirConfirm('Borrar labor','¿Borrar esta labor?',()=>{ borrar('historial/'+id+'/labores/'+lid,'Labor borrada'); setTimeout(renderHistorial,300); },'Sí, borrar');
 }
@@ -2443,7 +2472,7 @@ function renderHistorial(){
           ${dato('Cond. hídrica',f.hidrica?(f.hidrica+(f.mm?(' · '+f.mm+' mm'):'')):'')}
         </div>
         <h4>🚜 Labores (${labores.length})</h4>
-        ${labores.length?labores.map(([lid,l])=>`<div class="tolva-item" style="border-left-color:var(--tierra)"><div><div class="ti-kg" style="font-size:14px">${esc(l.labor)}</div><div class="ti-meta">📅 ${fechaLinda(l.fecha)}${l.obs?(' · 📝 '+esc(l.obs)):''}</div></div><button onclick="borrarLabor('${id}','${lid}')" title="Borrar">🗑️</button></div>`).join(''):'<p class="sub">Sin labores cargadas.</p>'}
+        ${labores.length?labores.map(([lid,l])=>`<div class="tolva-item" style="border-left-color:var(--tierra)"><div><div class="ti-kg" style="font-size:14px">${esc(l.labor)}</div><div class="ti-meta">📅 ${fechaLinda(l.fecha)}${l.obs?(' · 📝 '+esc(l.obs)):''}</div></div><div style="display:flex;gap:2px"><button onclick="editarLabor('${id}','${lid}')" title="Editar">✏️</button><button onclick="borrarLabor('${id}','${lid}')" title="Borrar">🗑️</button></div></div>`).join(''):'<p class="sub">Sin labores cargadas.</p>'}
         <div style="display:flex;gap:8px;align-items:flex-end;margin-top:8px;flex-wrap:wrap">
           <div class="campo-form" style="flex:1;min-width:130px;margin-bottom:0"><label>Fecha</label><input type="date" id="lab-fecha-${id}"></div>
           <div class="campo-form" style="flex:2;min-width:160px;margin-bottom:0"><label>Labor</label><input id="lab-nombre-${id}" list="dl-labor" placeholder="Ej: Fumigación" autocomplete="off"></div>
