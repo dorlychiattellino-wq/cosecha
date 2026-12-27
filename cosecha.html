@@ -649,6 +649,17 @@
   </div>
 </div>
 
+<!-- ===== MODAL FECHA DE CIERRE (carga abierta un día y terminada otro) ===== -->
+<div class="modal-bg" id="modal-fecha-cierre">
+  <div class="modal">
+    <div class="modal-head"><h3>¿Con qué fecha lo guardo?</h3><button class="modal-cerrar" onclick="cerrar('modal-fecha-cierre')">×</button></div>
+    <p class="sub" id="fc-info"></p>
+    <button class="btn" id="fc-btn-nueva" onclick="cerrar('modal-fecha-cierre');cerrarCarga(fechaCierreNueva)"></button>
+    <button class="btn linea" style="margin-top:10px" id="fc-btn-orig" onclick="cerrar('modal-fecha-cierre');cerrarCarga()"></button>
+    <button class="btn-cancelar" onclick="cerrar('modal-fecha-cierre')">Cancelar</button>
+  </div>
+</div>
+
 <!-- ===== MODAL CAMBIAR LOTE/CAMPO ===== -->
 <div class="modal-bg" id="modal-cambio-lote">
   <div class="modal">
@@ -795,7 +806,7 @@
 <script>
 /* =================== ESTADO =================== */
 let db=null, auth=null, firebaseOK=false;
-const VERSION_APP=23; // se incrementa en cada versión nueva
+const VERSION_APP=25; // se incrementa en cada versión nueva
 let usuarios={}, registros={}, abiertos={}, comunes={}, hectareas={}, historial={}, cultivosClase={};
 let anioRinde=String(new Date().getFullYear());
 let sesion=null;          // {nombre, rol:'admin'|'invitado'}
@@ -1482,11 +1493,23 @@ function guardarCambioLote(){
   cerrar('modal-cambio-lote');
 }
 
+let fechaCierreNueva=null;
 function pedirCerrar(){
   if(!abiertoActivoId)return;
   const r=abiertos[abiertoActivoId];
   const cargado=sumaTolvas(r);
   if(cargado<=0)return toast('No hay tolvas cargadas todavía');
+  // si se abrió un día y se termina otro, preguntar con qué fecha queda registrado
+  let nueva=$('c-fecha').value||hoy();
+  if(nueva===r.fecha)nueva=hoy();
+  if(nueva!==r.fecha){
+    fechaCierreNueva=nueva;
+    $('fc-info').innerHTML=`Este ${r.tipo} se empezó a cargar el <b>${fechaLinda(r.fecha)}</b> y lleva <b>${nkg(cargado)} kg</b>. Elegí en qué día tiene que aparecer en Kilos cosechados y en los PDF.`;
+    $('fc-btn-nueva').textContent='📅 Guardar con fecha '+fechaLinda(nueva)+(r.tipo==='camion'?' (toma el número de ese día)':'');
+    $('fc-btn-orig').textContent='Dejarlo con fecha '+fechaLinda(r.fecha);
+    abrir('modal-fecha-cierre');
+    return;
+  }
   pedirConfirm('Cerrar carga',`Se va a guardar este ${r.tipo} con ${nkg(cargado)} kg en el historial. ¿Cerrar?`,()=>cerrarCarga(),'Sí, cerrar');
 }
 function pedirDescartar(){
@@ -1505,7 +1528,7 @@ function descartarCarga(){
   $('bt-camion').classList.remove('activo'); $('bt-bolson').classList.remove('activo');
   $('form-camion').style.display='none'; $('form-bolson').style.display='none';
 }
-function cerrarCarga(){
+function cerrarCarga(fechaNueva){
   if(!abiertoActivoId)return;
   const r=abiertos[abiertoActivoId];
   if(!r){toast('⚠️ Este camión ya fue cerrado por otro usuario');return;}
@@ -1515,10 +1538,12 @@ function cerrarCarga(){
     tolvasSelladas[tid]={...t, campo:t.campo||r.campo||'', lote:t.lote||r.lote||''};
   });
   const cargado=sumaTolvas(r);
+  const cambiaFecha=!!(fechaNueva&&r&&fechaNueva!==r.fecha);
+  const fechaFinal=cambiaFecha?fechaNueva:r.fecha;
   const participantes=[...new Set(Object.values(tolvasSelladas).map(t=>t.usuario))];
   const desglose=desgloseLotes({tolvas:tolvasSelladas,campo:r.campo,lote:r.lote});
   const reg={
-    tipo:r.tipo,fecha:r.fecha,campo:r.campo,lote:r.lote,cultivo:r.cultivo,
+    tipo:r.tipo,fecha:fechaFinal,campo:r.campo,lote:r.lote,cultivo:r.cultivo,
     kg:cargado,tolvas:tolvasSelladas,participantes,
     desglose: desglose.length>1 ? desglose : null,
     cerradoPor:sesion.nombre,cerrado:Date.now(),creado:r.creado||Date.now()
@@ -1527,7 +1552,8 @@ function cerrarCarga(){
     reg.patente=r.patente;
     reg.total=r.total||0;
     // si por algún motivo el camión no tiene número, se lo asignamos ahora (excluyéndolo del conteo de abiertos)
-    reg.numDia = r.numDia || numeroCamionDelDia(r.fecha, abiertoActivoId);
+    // si pasa a otro día, toma el número que le toca en ese día
+    reg.numDia = cambiaFecha ? numeroCamionDelDia(fechaFinal, abiertoActivoId) : (r.numDia || numeroCamionDelDia(r.fecha, abiertoActivoId));
   }
   else{reg.bolnombre=r.bolnombre;reg.metros=r.metros||0;}
   // ANTI-DUPLICADOS: el registro usa el MISMO id que tenía el camión abierto.
@@ -1536,6 +1562,8 @@ function cerrarCarga(){
   const rid=abiertoActivoId;
   const updates={}; updates['registros/'+rid]=reg; updates['abiertos/'+abiertoActivoId]=null;
   actualizar(updates,'Guardado en kilos cosechados');
+  // el día original queda sin ese camión: se reacomodan sus números
+  if(cambiaFecha&&r.tipo==='camion'){const fv=r.fecha; setTimeout(()=>renumerarDia(fv),600);}
   // los comunes (fecha/campo/lote/cultivo) son compartidos y se conservan solos
   $('c-patente').value=''; $('c-total').value=''; $('c-bolnombre').value=''; $('c-metros').value='';
   tipoElegido=null; tamElegido=null;
@@ -1953,9 +1981,26 @@ function guardarEdit(){
     ['registros/'+id+'/campo']:$('me-campo').value.trim(),
     ['registros/'+id+'/lote']:$('me-lote').value.trim()
   };
+  // el campo/lote también está sellado en cada tolva (de ahí salen filtros, resúmenes, rinde y PDF):
+  // se corrige en las tolvas que tenían el campo/lote anterior; los otros tramos de un multi-lote no se tocan
+  const cNuevo=$('me-campo').value.trim(), lNuevo=$('me-lote').value.trim();
+  const cViejo=r.campo||'', lViejo=r.lote||'';
+  if(cNuevo!==cViejo||lNuevo!==lViejo){
+    Object.entries(r.tolvas||{}).forEach(([tid,t])=>{
+      if((t.campo||cViejo)===cViejo&&(t.lote||lViejo)===lViejo){
+        updates['registros/'+id+'/tolvas/'+tid+'/campo']=cNuevo;
+        updates['registros/'+id+'/tolvas/'+tid+'/lote']=lNuevo;
+      }
+    });
+    updates['registros/'+id+'/desglose']=null;
+  }
+  const fNueva=$('me-fecha').value, fVieja=r.fecha;
+  const mudaDia=r.tipo==='camion'&&fNueva&&fNueva!==fVieja;
+  if(mudaDia)updates['registros/'+id+'/numDia']=numeroCamionDelDia(fNueva);
   if(r.tipo==='camion')updates['registros/'+id+'/patente']=$('me-ref').value.trim();
   else updates['registros/'+id+'/bolnombre']=$('me-ref').value.trim();
   actualizar(updates,'Registro actualizado'); cerrar('modal-edit');
+  if(mudaDia)setTimeout(()=>renumerarDia(fVieja),600);
 }
 
 /* atajo Supr */
