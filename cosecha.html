@@ -352,7 +352,7 @@
   </div>
   <header>
     <div class="head-row">
-      <div class="logo"><div class="escudo">🌾</div><h1>Cosecha</h1></div>
+      <div class="logo"><div class="escudo">🌾</div><h1>Cosecha</h1><span id="ver-app" style="font-size:11px;opacity:.65;margin-left:6px;align-self:flex-end;padding-bottom:4px"></span></div>
       <div class="head-user">
         <div class="conexion offline" id="conexion"><span class="punto"></span><span id="conexion-txt">…</span></div>
       </div>
@@ -806,7 +806,7 @@
 <script>
 /* =================== ESTADO =================== */
 let db=null, auth=null, firebaseOK=false;
-const VERSION_APP=25; // se incrementa en cada versión nueva
+const VERSION_APP=26; // se incrementa en cada versión nueva
 let usuarios={}, registros={}, abiertos={}, comunes={}, hectareas={}, historial={}, cultivosClase={};
 let anioRinde=String(new Date().getFullYear());
 let sesion=null;          // {nombre, rol:'admin'|'invitado'}
@@ -1073,6 +1073,7 @@ function salir(silencioso){
 
 function entrarApp(){
   $('app').style.display='block';
+  $('ver-app').textContent='v'+VERSION_APP;
   if(ultimoFiltrosJSON){try{aplicarFiltrosCompartidos(JSON.parse(ultimoFiltrosJSON));}catch(e){}}
   $('user-nombre').textContent=sesion.nombre;
   const esAdmin=sesion.rol==='admin';
