@@ -480,6 +480,7 @@
         <div class="fila-pdf">
           <button class="btn-pdf verde" onclick="generarPDF('resumen')"><span class="ic">📄</span> PDF resumen</button>
           <button class="btn-pdf naranja" onclick="generarPDF('detalle')"><span class="ic">📋</span> PDF detallado (con tolvas)</button>
+          <button class="btn-pdf verde" onclick="abrirPDFRinde()"><span class="ic">🌾</span> PDF detallado + rinde (has)</button>
         </div>
       </div>
 
@@ -744,6 +745,18 @@
 <datalist id="dl-hibrido"></datalist>
 <datalist id="dl-labor"></datalist>
 
+<!-- ===== MODAL PDF CON RINDE ===== -->
+<div class="modal-bg" id="modal-pdf-rinde">
+  <div class="modal">
+    <div class="modal-head"><h3>🌾 PDF detallado + rinde</h3><button class="modal-cerrar" onclick="cerrar('modal-pdf-rinde')">×</button></div>
+    <p class="sub">Poné las hectáreas <b>cosechadas</b> de cada lote (según los filtros aplicados) y/o el total. Lo que dejes vacío sale sin rinde.</p>
+    <div id="pr-lista"></div>
+    <div class="campo-form" style="margin-top:10px"><label>Has cosechadas TOTALES <span style="font-weight:400;text-transform:none">(opcional: si lo dejás vacío se suman las de los lotes)</span></label><input id="pr-total" type="number" inputmode="decimal" step="0.01" placeholder="Ej: 120"></div>
+    <button class="btn" onclick="generarPDFRinde()">Generar PDF</button>
+    <button class="btn-cancelar" onclick="cerrar('modal-pdf-rinde')">Cancelar</button>
+  </div>
+</div>
+
 <!-- ===== MODAL HECTÁREAS ===== -->
 <div class="modal-bg" id="modal-ha">
   <div class="modal">
@@ -806,7 +819,7 @@
 <script>
 /* =================== ESTADO =================== */
 let db=null, auth=null, firebaseOK=false;
-const VERSION_APP=26; // se incrementa en cada versión nueva
+const VERSION_APP=27; // se incrementa en cada versión nueva
 let usuarios={}, registros={}, abiertos={}, comunes={}, hectareas={}, historial={}, cultivosClase={};
 let anioRinde=String(new Date().getFullYear());
 let sesion=null;          // {nombre, rol:'admin'|'invitado'}
@@ -1636,7 +1649,7 @@ function cargarJsPDF(cb){
   document.head.appendChild(s1);
 }
 
-function generarPDF(modo){
+function generarPDF(modo,rinde){
   if(sesion.rol!=='admin')return;
   const regs=registrosFiltrados().slice().sort((a,b)=>{
     if(a[1].fecha!==b[1].fecha)return (a[1].fecha||'').localeCompare(b[1].fecha||'');
@@ -1644,10 +1657,58 @@ function generarPDF(modo){
   });
   if(!regs.length)return toast('No hay registros para el PDF (revisá los filtros)');
   toast('Generando PDF…');
-  cargarJsPDF(()=>construirPDF(modo,regs));
+  cargarJsPDF(()=>construirPDF(modo,regs,rinde));
+}
+// kilos por campo·lote de lo filtrado (tolva por tolva, respetando filtro de campo/lote)
+function kgPorLoteFiltrado(){
+  const fCa=$('f-campo').value, fLo=$('f-lote').value;
+  const m={};
+  registrosFiltrados().forEach(([id,r])=>{
+    desgloseLotes(r).forEach(d=>{
+      if(fCa&&d.campo!==fCa)return;
+      if(fLo&&d.lote!==fLo)return;
+      const k=d.campo+'|||'+d.lote;
+      if(!m[k])m[k]={campo:d.campo,lote:d.lote,kg:0,anio:''};
+      m[k].kg+=d.kg;
+      if(r.fecha&&r.fecha.slice(0,4)>m[k].anio)m[k].anio=r.fecha.slice(0,4);
+    });
+  });
+  return Object.values(m).sort((a,b)=>norm(a.campo+a.lote).localeCompare(norm(b.campo+b.lote)));
+}
+let prLotes=[], prHasMem={};
+function abrirPDFRinde(){
+  if(sesion.rol!=='admin')return;
+  prLotes=kgPorLoteFiltrado();
+  if(!prLotes.length)return toast('No hay registros para el PDF (revisá los filtros)');
+  $('pr-lista').innerHTML=prLotes.map((l,i)=>{
+    const k=l.campo+'|||'+l.lote;
+    // sugerencia: lo último que pusiste acá o, si no, las hectáreas cargadas en Resúmenes para ese año
+    let sug=prHasMem[k];
+    if(sug===undefined){
+      const e=Object.values(hectareas[l.anio]||{}).find(x=>x&&norm(x.campo)===norm(l.campo)&&norm(x.lote)===norm(l.lote));
+      sug=e?e.ha:'';
+    }
+    return `<div class="tolva-item"><div><div class="ti-kg" style="font-size:14px">🏡 ${esc(l.campo)} · 📍 ${esc(l.lote)}</div><div class="ti-meta">${nkg(l.kg)} kg</div></div>
+      <input id="pr-ha-${i}" type="number" inputmode="decimal" step="0.01" placeholder="has" value="${sug}" style="width:96px;padding:8px;text-align:right"></div>`;
+  }).join('');
+  $('pr-total').value='';
+  abrir('modal-pdf-rinde');
+}
+function generarPDFRinde(){
+  const porLote={};
+  prLotes.forEach((l,i)=>{
+    const v=numDe($('pr-ha-'+i).value); const k=l.campo+'|||'+l.lote;
+    prHasMem[k]=$('pr-ha-'+i).value;
+    if(v>0)porLote[k]=v;
+  });
+  const total=numDe($('pr-total').value);
+  if(!Object.keys(porLote).length&&!(total>0))return toast('Poné las hectáreas de algún lote o el total');
+  cerrar('modal-pdf-rinde');
+  generarPDF('rinde',{porLote,total});
 }
 
-function construirPDF(modo,regs){
+function construirPDF(modo,regs,rinde){
+  const conTolvas=modo==='detalle'||modo==='rinde';
   const { jsPDF }=window.jspdf;
   const doc=new jsPDF({unit:'pt',format:'a4'});
   const W=doc.internal.pageSize.getWidth();
@@ -1665,7 +1726,7 @@ function construirPDF(modo,regs){
   // Encabezado
   doc.setFillColor(26,46,26); doc.rect(0,0,W,70,'F');
   doc.setTextColor(217,180,74); doc.setFont('helvetica','bold'); doc.setFontSize(20);
-  doc.text('Cosecha — '+(modo==='detalle'?'Reporte detallado':'Resumen'),40,32);
+  doc.text('Cosecha — '+(modo==='rinde'?'Reporte detallado con rinde':(modo==='detalle'?'Reporte detallado':'Resumen')),40,32);
   doc.setTextColor(255,255,255); doc.setFont('helvetica','normal'); doc.setFontSize(9);
   const filtroTxt = hayFiltroCL ? ('   ·   FILTRO: '+(fCa?('Campo '+fCa):'')+(fCa&&fLo?' / ':'')+(fLo?('Lote '+fLo):'')) : '';
   doc.text('Período: '+rangoF+'   ·   Campo(s): '+(campos.length?campos.join(', '):'Todos')+filtroTxt,40,48);
@@ -1693,7 +1754,7 @@ function construirPDF(modo,regs){
       const txt='Por lote: '+desg.map(d=>d.campo+' / '+d.lote+' = '+nkg(d.kg)+'kg').join('   ·   ')+(esParcial?('    (* en este reporte se cuenta solo lo del filtro: '+nkg(kgMatch)+'kg; total del camión: '+nkg(r.kg)+'kg)'):'');
       body.push([{content:txt,colSpan:9,styles:{fillColor:[252,239,220],textColor:[150,90,20],fontSize:7,fontStyle:'bold'}}]);
     }
-    if(modo==='detalle'){
+    if(conTolvas){
       const tolvas=Object.values(r.tolvas||{}).sort((a,b)=>(a.t||0)-(b.t||0));
       if(tolvas.length){
         const txt='Tolvas: '+tolvas.map(t=>nkg(t.kg)+'kg ('+(t.usuario||'—')+(t.hora?(' '+t.hora):'')+(variosLotes&&t.lote?(' - '+t.lote):'')+')').join('  ·  ');
@@ -1758,7 +1819,38 @@ function construirPDF(modo,regs){
   // Total por lote (importante para el rinde/pago), a lo ancho, debajo
   y=Math.max(yA,yB)+18;
   if(y>doc.internal.pageSize.getHeight()-120){ doc.addPage(); y=50; }
-  bloqueSub('Total por lote (rinde)',subtPorTolva('lote'),40,y);
+  y=bloqueSub('Total por lote (rinde)',subtPorTolva('lote'),40,y);
+
+  // Rinde con las hectáreas cosechadas cargadas a mano (solo PDF "detallado + rinde")
+  if(modo==='rinde'&&rinde){
+    y+=22;
+    if(y>doc.internal.pageSize.getHeight()-120){ doc.addPage(); y=50; }
+    doc.setTextColor(26,46,26); doc.setFont('helvetica','bold'); doc.setFontSize(11);
+    doc.text('Rinde (kg/ha) según hectáreas cosechadas',40,y);
+    const fRin=n=>Math.round(n).toLocaleString('es-AR');
+    const fHa=n=>(Math.round(n*100)/100).toLocaleString('es-AR');
+    const lotes=subtPorTolva('lote'); // [["Campo · Lote", kg]]
+    let sumaHa=0, faltan=0;
+    const filas=lotes.map(([k,v])=>{
+      const ha=rinde.porLote[k.replace(' · ','|||')]||0;
+      if(ha>0)sumaHa+=ha; else faltan++;
+      return [k,nkg(v)+' kg',ha>0?fHa(ha):'—',ha>0?fRin(v/ha)+' kg/ha':'—'];
+    });
+    // total: las has totales que escribiste; si no, la suma de los lotes (solo si están todos)
+    const haTot = rinde.total>0 ? rinde.total : (faltan===0?sumaHa:0);
+    filas.push([{content:'TOTAL',styles:{fontStyle:'bold'}},{content:nkg(total)+' kg',styles:{fontStyle:'bold'}},
+      {content:haTot>0?fHa(haTot):'—',styles:{fontStyle:'bold'}},{content:haTot>0?fRin(total/haTot)+' kg/ha':'—',styles:{fontStyle:'bold'}}]);
+    doc.autoTable({
+      startY:y+6,
+      head:[['Campo · Lote','Kg cosechados','Has cosechadas','Rinde']],
+      body:filas,
+      theme:'grid',
+      headStyles:{fillColor:[217,180,74],textColor:[26,46,26],fontSize:8,fontStyle:'bold'},
+      bodyStyles:{fontSize:8,textColor:[31,38,28]},
+      columnStyles:{1:{halign:'right'},2:{halign:'right'},3:{halign:'right',fontStyle:'bold'}},
+      margin:{left:40,right:40}
+    });
+  }
 
   // Pie
   const yFin=doc.internal.pageSize.getHeight()-24;
@@ -1767,7 +1859,7 @@ function construirPDF(modo,regs){
 
   // Nombre del archivo
   const stamp=hoy().replace(/-/g,'')+'_'+ahoraHora().replace(':','');
-  const nombre='cosecha_'+(modo==='detalle'?'detallado':'resumen')+'_'+stamp+'.pdf';
+  const nombre='cosecha_'+(modo==='rinde'?'detallado_rinde':(modo==='detalle'?'detallado':'resumen'))+'_'+stamp+'.pdf';
 
   compartirODescargarPDF(doc,nombre);
 }
